@@ -4,26 +4,7 @@ use crate::prelude::*;
 use std::path::PathBuf;
 use mluau::Compiler;
 
-struct EvalError {
-    message: String,
-}
-impl EvalError {
-    fn new(err: LuaError) -> Self {
-        Self {
-            message: err.to_string()
-        }
-    }
-}
-impl LuaUserData for EvalError {
-    fn add_fields<F: LuaUserDataFields<Self>>(fields: &mut F) {
-        fields.add_meta_field("__type", "error"); // allow users to typeof check
-    }
-    fn add_methods<M: LuaUserDataMethods<Self>>(methods: &mut M) {
-        methods.add_meta_method(LuaMetaMethod::ToString, | luau: &Lua, this: &EvalError, _: LuaValue| -> LuaValueResult {
-            this.message.clone().into_lua(luau)
-        });
-    }
-}
+use crate::std_err::WrappedError;
 
 enum EvalStdlib {
     Seal,
@@ -124,6 +105,7 @@ fn get_safe_globals(luau: &Lua) -> LuaResult<LuaTable> {
         "assert", "error", "getmetatable", "setmetatable", "next", "ipairs", "pairs", "rawequal", "rawget", "rawset", "setmetatable",
         "tonumber", "tostring", "type", "typeof", "pcall", "xpcall", "unpack", "print"
         // note that require is purposely not included
+        // neither is set/getfenv
     ];
     let t = luau.create_table()?;
     for glob in safe_globals {
@@ -132,7 +114,7 @@ fn get_safe_globals(luau: &Lua) -> LuaResult<LuaTable> {
     };
     t.raw_set("_VERSION", "Luau")?;
     let dummy_require_fn = luau.create_function(|_l: &Lua, _v: LuaValue| -> LuaValueResult {
-        wrap_err!("require is not allowed in \"Safe\" mode! use \"Seal\" stdlib to allow requires.")
+        wrap_err!("require is not allowed in \"Safe\" mode! use \"Seal\" stdlib to allow requires or inject a custom require function.")
     })?;
     t.raw_set("require", dummy_require_fn)?;
     Ok(t)
@@ -150,27 +132,42 @@ unsafe fn eval(luau: &Lua, src: Vec<u8>, eval_options: EvalOptions) -> LuaValueR
         }
     };
 
-    fn merge_globals(standard_globals: LuaTable, extra_globals: Option<LuaTable>) -> LuaResult<LuaTable> {
-        if let Some(globals) = extra_globals {
-            for pair in globals.pairs::<LuaValue, LuaValue>() {
-                let (key, value) = pair?;
-                standard_globals.set(key, value)?;
-            }
+    fn merge_globals(luau: &Lua, standard_globals: LuaTable, extra_globals: Option<LuaTable>) -> LuaResult<LuaTable> {
+        // make a new globals table for loaded state so we dont clobber/overwrite
+        // the actual globals all seal modules share for some reason
+        let t = luau.create_table()?;
+        for pair in standard_globals.pairs::<LuaValue, LuaValue>() {
+            let (key, value) = pair?;
+            t.raw_set(key, value)?;
         }
-        Ok(standard_globals)
+        // in Seal mode the actual globals are on .__index of luau.globals so we point t's __index to it
+        t.set_metatable(standard_globals.metatable())?;
+        let Some(extra_globals) = extra_globals else {
+            return Ok(t);
+        };
+        for pair in extra_globals.pairs::<LuaValue, LuaValue>() {
+            let (key, value) = pair?;
+            t.raw_set(key, value)?;
+        }
+        Ok(t)
     }
 
     let globals = match eval_options.stdlib {
         EvalStdlib::Safe => {
-            merge_globals(get_safe_globals(luau)?, eval_options.globals)?
+            merge_globals(luau, get_safe_globals(luau)?, eval_options.globals)?
         },
         EvalStdlib::None => {
-            merge_globals(luau.create_table()?, eval_options.globals)?
+            merge_globals(luau, luau.create_table()?, eval_options.globals)?
         },
         EvalStdlib::Seal => {
-            merge_globals(luau.globals(), eval_options.globals)?
+            merge_globals(luau, luau.globals(), eval_options.globals)?
         }
     };
+    // freeze globals for sanity reasons. not frozen in seal mode because
+    // seal actually relies on patching globals. we will fix that in 0.9.x.
+    if matches!(eval_options.stdlib, EvalStdlib::Safe | EvalStdlib::None) {
+        globals.set_readonly(true);
+    }
 
     let chunk = luau.load(code)
         .set_name(name)
@@ -179,7 +176,7 @@ unsafe fn eval(luau: &Lua, src: Vec<u8>, eval_options: EvalOptions) -> LuaValueR
     let res = match chunk.eval::<LuaValue>() {
         Ok(value) => value,
         Err(err) => {
-            LuaValue::UserData(luau.create_userdata(EvalError::new(err))?)
+            WrappedError::with_traceback(err.to_string(), luau)?.get_userdata(luau)?
         }
     };
 
@@ -252,9 +249,7 @@ fn luau_bytecode(luau: &Lua, value: LuaValue) -> LuaValueResult {
     let res = match comp.compile(src) {
         Ok(bytecode) => bytecode,
         Err(err) => {
-            return Ok(LuaValue::UserData(
-                luau.create_userdata(EvalError::new(err))?
-            ))
+            return WrappedError::with_traceback(err.to_string(), luau)?.get_userdata(luau)
         }
     };
     ok_buffy(res, luau)
@@ -274,7 +269,9 @@ fn luau_bundle(luau: &Lua, value: LuaValue) -> LuaValueResult {
     };
     match crate::compile::bundle(&PathBuf::from(path)) {
         Ok(bundled) => bundled.into_lua(luau),
-        Err(err) => Ok(LuaValue::UserData(luau.create_userdata(EvalError::new(err))?)),
+        Err(err) => {
+            WrappedError::with_traceback(err.to_string(), luau)?.get_userdata(luau)
+        }
     }
 }
 

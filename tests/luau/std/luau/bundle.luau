@@ -118,9 +118,8 @@ local function repeated_dependencies_are_in_scope()
     -- block and is out of scope when main tries to reference it directly.
     local bundled = luau.bundle("./tests/data/bundle_projects/repeated_dependencies/main.luau")
     assert(typeof(bundled) == "string", `repeated_dependencies bundle should succeed, got: {tostring(bundled)}`)
-
     -- eval the bundle: if resolved_require_core is out of scope this errors at runtime
-    local result = luau.eval(bundled :: string, { stdlib = "Seal" })
+    local result = luau.eval(bundled, { stdlib = "Seal" })
     assert(
         typeof(result) ~= "error",
         `repeated dependency (core) should be in scope at the top level after bundling, got error: {tostring(result)}`

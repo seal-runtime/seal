@@ -90,6 +90,7 @@ else
     
     const response = http.get {
         url = url_to_download,
+        max_body_size = fs.filesize.megabytes(35)
     }
     assert(response.ok, "cannot download bc error response, got " .. format(response.status))
     
