@@ -37,6 +37,7 @@
     "DebugLuwuBundles": "true",
     "DebugLuwuEncourageInline": "true",
     "DebugLuwuTryExpressions": "true",
+    "DebugLuwuOkOperators": "true",
     "DebugLuwuIntegers": "true",
     "DebugLuwuBufferComparison": "true",
     "DebugLuwuBufferBatched": "true",

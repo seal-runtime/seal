@@ -209,6 +209,7 @@ fn main() -> LuaResult<()> {
         "DebugLuwuEncourageInline",
         "DebugLuwuBuiltinClasses",
         "DebugLuwuTryExpressions",
+        "DebugLuwuOkOperators",
         "DebugLuwuIntegers",
         "DebugLuwuBundles"
     ])?;
