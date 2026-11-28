@@ -163,11 +163,6 @@ unsafe fn eval(luau: &Lua, src: Vec<u8>, eval_options: EvalOptions) -> LuaValueR
             merge_globals(luau, luau.globals(), eval_options.globals)?
         }
     };
-    // freeze globals for sanity reasons. not frozen in seal mode because
-    // seal actually relies on patching globals. we will fix that in 0.9.x.
-    if matches!(eval_options.stdlib, EvalStdlib::Safe | EvalStdlib::None) {
-        globals.set_readonly(true);
-    }
 
     let chunk = luau.load(code)
         .set_name(name)
