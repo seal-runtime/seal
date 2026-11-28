@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use bstr::ByteSlice;
 use mluau::prelude::*;
 use crate::prelude::*;
 use crate::std_err::ecall;
@@ -42,24 +43,41 @@ const GIT_BRANCH: &str = env!("GIT_BRANCH");
 const SEAL_URL: &str = "https://github.com/seal-runtime/seal";
 const LUAU_URL: &str = "https://github.com/mluau/luau";
 
-pub fn set_globals<S: AsRef<str>>(luau: &Lua, entry_path: S) -> LuaValueResult {
+/// SAFETY: this function must now be called *before* sandbox enabled and only directly from prelude::new_state.
+/// Calling this function after sandbox is enabled may result in allowing user tampers to global env
+/// to break seal's invariants and cause UB.
+/// 
+/// TODO: isolate each module from other modules so user code can't clobber seal's globals and thereby break seal internals
+/// written in luau/luwu like formatter
+pub(crate) unsafe fn set_globals<S: AsRef<str>>(luau: &Lua, entry_path: Option<S>) -> LuaValueResult {
     let globals: LuaTable = luau.globals();
-    // must use globals().get instead of globals().raw_get due to safeenv/sandbox (which requires newindex); raw_get incorrectly returns nil when safeenv enabled
-    let luau_version: LuaString = globals.get("_VERSION")?;
-    globals.raw_set("require", luau.create_function(require::require)?)?;
-    globals.raw_set("error", luau.create_function(error)?)?;
-    globals.raw_set("p", luau.create_function(std_io::output::simple_print_and_return)?)?;
-    globals.raw_set("pp", luau.create_function(std_io::output::pretty_print_and_return)?)?;
-    globals.raw_set("dp", luau.create_function(std_io::output::debug_print)?)?;
-    globals.raw_set("print", luau.create_function(std_io::output::pretty_print)?)?;
-    globals.raw_set("ecall", luau.create_function(ecall)?)?;
-    globals.raw_set("warn", luau.create_function(warn)?)?;
-    globals.raw_set("_SEAL_VERSION", SEAL_VERSION)?;
-    globals.raw_set("_VERSION", format!("seal {}+{}", SEAL_VERSION, luau_version.to_string_lossy().strip_prefix("Luau ").expect("Luau version always has Luau prefix")))?;
-    globals.raw_set("_G", TableBuilder::create(luau)?.build()?)?;
-    globals.raw_set("_REQUIRE_CACHE", TableBuilder::create(luau)?.build()?)?;
-    globals.raw_set("script", TableBuilder::create(luau)?
-        .with_value("entry_path", entry_path.as_ref())?
+    let luau_version = {
+        let version = globals.get::<LuaString>("_VERSION")?;
+        let bytes = version.as_bytes();
+        let stripped = bytes.strip_prefix(b"Luau ").expect("Luau version from mluau always starts with 'Luau ' prefix");
+        bstr::BString::from(stripped)
+    };
+    globals.set("require", luau.create_function(require::require)?)?;
+    globals.set("error", luau.create_function(error)?)?;
+    globals.set("p", luau.create_function(std_io::output::simple_print_and_return)?)?;
+    globals.set("pp", luau.create_function(std_io::output::pretty_print_and_return)?)?;
+    globals.set("dp", luau.create_function(std_io::output::debug_print)?)?;
+    globals.set("print", luau.create_function(std_io::output::pretty_print)?)?;
+    globals.set("ecall", luau.create_function(ecall)?)?;
+    globals.set("warn", luau.create_function(warn)?)?;
+    globals.set("_SEAL_VERSION", SEAL_VERSION)?;
+    globals.set("_VERSION", format!("seal {}+{}", SEAL_VERSION, luau_version))?;
+    globals.set("_G", TableBuilder::create(luau)?.build()?)?;
+    // TODO: move this to registry
+    globals.set("_REQUIRE_CACHE", TableBuilder::create(luau)?.build()?)?;
+    globals.set("script", TableBuilder::create(luau)?
+        .with_value("entry_path", {
+            if let Some(ref entry_path) = entry_path {
+                entry_path.as_ref()
+            } else {
+                "not specified"
+            }
+        })?
         .with_function_and_signature("path", get_script_path, c"script:path() -> string")?
         .with_function_and_signature("parent", get_script_parent, c"script:parent() -> string")?
         .with_function_and_signature("project", get_script_project, c"script:project(n: number?) -> string")?
@@ -67,9 +85,33 @@ pub fn set_globals<S: AsRef<str>>(luau: &Lua, entry_path: S) -> LuaValueResult {
     )?;
 
     globals.raw_set("_RUNTIME", create_runtime_global(luau)?)?;
-    globals.raw_set("_LUAU", create_luau_global(luau, &luau_version.to_string_lossy())?)?;
+    let raw_luau_version = luau_version
+        .to_str()
+        .expect("Luau _VERSION is always valid utf-8; caller to set_globals ensures this function is only called before user code may mutate __VERSION");
+    globals.raw_set("_LUAU", create_luau_global(luau, raw_luau_version)?)?;
+
+    // this is correct and ensures seal's own globals are locked down.
+    // enabling sandbox mode sets up user writeable globals proxy table
+    globals.set_readonly(true);
 
     Ok(LuaNil)
+}
+
+// temp 0.8.x hack to keep entry_path as a string not method 
+pub(crate) fn update_entry_path(luau: &Lua, entry_path: impl AsRef<str>, function_name: &'static str) -> LuaEmptyResult {
+    let globals = luau.globals();
+
+    let script = match globals.get::<LuaTable>("script") {
+        Ok(table) => table,
+        Err(err) => {
+            return wrap_err!("{} can't retrieve entry path as a table due to err: {}", function_name, err);
+        }
+    };
+
+    script.set_readonly(false);
+    script.set("entry_path", entry_path.as_ref())?;
+    script.set_readonly(true);
+    Ok(())
 }
 
 fn parse_semver(version: &str) -> (u64, u64, u64, Option<String>, Option<String>) {
@@ -146,7 +188,7 @@ fn create_luau_global(luau: &Lua, raw_luau_version: &str) -> LuaResult<LuaTable>
 }
 
 const SCRIPT_PATH_SRC: &str = r#"
-    requiring_file = ""
+    local requiring_file = ""
     local debug_name: string = (debug :: any).info(3, "s") --[[ this should give us the
         debug name (set by luau.load().set_name) for the chunk that called require(),
         in the format `[string "./src/somewhere.luau"]`

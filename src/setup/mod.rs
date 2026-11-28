@@ -3,7 +3,7 @@ use std::ffi::OsString;
 
 use mluau::prelude::*;
 use crate::prelude::*;
-use crate::{globals, std_env};
+use crate::std_env;
 use crate::std_fs::validate_path;
 
 use include_dir::{Dir, include_dir};
@@ -85,8 +85,7 @@ impl SetupOptions {
 
 pub fn run(options: SetupOptions) -> LuaEmptyResult {
     let cwd = std_env::get_cwd("seal setup")?;
-    let temp_luau = Lua::default();
-    globals::set_globals(&temp_luau, cwd.to_string_lossy())?;
+    let temp_luau = new_state(Some(&cwd.to_string_lossy()));
     let chunk = Chunk::src(SETUP_SRC);
     let setup_table = match temp_luau.load(chunk).set_name("seal setup").eval::<LuaValue>() {
         Ok(t) => match t {
@@ -117,8 +116,7 @@ pub fn run(options: SetupOptions) -> LuaEmptyResult {
 
 pub fn regen() -> LuaEmptyResult {
     let cwd = std_env::get_cwd("seal regen")?;
-    let temp_luau = Lua::default();
-    globals::set_globals(&temp_luau, cwd.to_string_lossy())?;
+    let temp_luau = new_state(Some(&cwd.to_string_lossy()));
     let chunk = Chunk::src(REGEN_SRC);
     if let Err(err) = temp_luau.load(chunk).set_name("seal regen").exec() {
         return wrap_err!("seal regen: {}", err);

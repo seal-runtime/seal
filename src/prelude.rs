@@ -5,6 +5,7 @@ pub use mluau::ChunkSource as Chunk;
 /// where MAXBITS is 26 (see luau/VM/src/ltable.cpp); exceeding this aborts the process, so this
 /// constant must never be looser than luau's real MAXSIZE
 pub const MAX_TABLE_SIZE: usize = 1 << 26;
+use crate::globals;
 pub use crate::{
     std_io::colors as colors, wrap_err, table_helpers::TableBuilder,
     put, puts, eput, eputs, signatures
@@ -398,4 +399,43 @@ pub trait Borrowable {
     {
         Ok(LuaValue::UserData(luau.create_userdata(self)?))
     }
+}
+
+#[cfg_attr(target_os = "android", expect(unused_variables))]
+fn set_jit(luau: &Lua) -> bool {
+    let should_jit = match std::env::var("SEAL_NO_JIT") {
+        Ok(var) if var.eq_ignore_ascii_case("true") => false,
+        Ok(var) if var.eq_ignore_ascii_case("false") => true,
+        Ok(_) => true,
+        Err(_) => true,
+    };
+
+    #[cfg(not(target_os = "android"))]
+    {
+        luau.enable_jit(should_jit);
+    }
+
+    should_jit
+}
+
+/// create a new state, set up globals, set up safeenv in a better way in one place
+/// instead of tryna do it differently in many diff places in seal
+pub fn new_state(entry_path: Option<&str>) -> Lua {
+    let luau = Lua::default();
+    set_jit(&luau);
+    // SAFETY: globals are only set here directly after new state is created so user code cannot
+    // touch new state yet
+    if let Err(err) = unsafe { globals::set_globals(&luau, entry_path) } {
+        panic!("Unable to set up globals for Luwu state due to err: {}", err);
+    }
+    if let Err(err) = luau.sandbox(true) {
+        panic!("Unable to enable sandbox on Luwu state due to err: {}", err);
+    }
+    // sandboxing froze all global tables but _G needs to be mutable. 
+    // _REQUIRE_CACHE also does but only by rust so we can just enable/disable it in rust when we need to in require
+    let globals = luau.globals();
+    #[allow(non_snake_case, reason = "that's what it's called")]
+    let _G = globals.get::<LuaTable>("_G").expect("globals::set_globals has added _G");
+    _G.set_readonly(false);
+    luau
 }

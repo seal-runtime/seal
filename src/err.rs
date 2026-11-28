@@ -1,6 +1,5 @@
 use std::panic;
 use mluau::prelude::*;
-use crate::globals;
 use crate::prelude::*;
 use crate::std_err::WrappedError;
 
@@ -38,10 +37,7 @@ pub fn setup_sigabrt_handler() {
 
 pub fn parse_traceback(raw_traceback: String) -> String {
     let parse_traceback = include_str!("./scripts/parse_traceback.luau");
-    let luau_for_traceback = Lua::new();
-    if let Err(err) = globals::set_globals(&luau_for_traceback, String::default()) {
-        unreachable!("setting globals for parse_traceback.luau shouldn't fail; err: {}", err);
-    }
+    let luau_for_traceback = new_state(Some("@@seal/parse_traceback.luau"));
     match luau_for_traceback.load(parse_traceback).set_name("seal/src/err/parse_traceback.luau").eval() {
         Ok(LuaValue::Function(parse_traceback)) => {
             match parse_traceback.call::<LuaValue>(raw_traceback) {

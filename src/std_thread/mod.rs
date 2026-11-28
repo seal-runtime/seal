@@ -3,7 +3,7 @@ use std::sync::Mutex;
 use std::thread;
 
 use crate::prelude::*;
-use crate::{std_json, globals, err};
+use crate::{std_json, err};
 use crossbeam_channel::TrySendError;
 use mluau::prelude::*;
 
@@ -62,16 +62,19 @@ fn thread_spawn(luau: &Lua, value: LuaValue) -> LuaValueResult {
         .name(options.name.clone());
 
     let join_handle_result = thread_builder.spawn(move || -> LuaEmptyResult {
-        let new_luau = Lua::default();
-        new_luau.sandbox(true)?;
+        // let new_luau = Lua::default();
+        // new_luau.sandbox(true)?;
+        let new_luau = new_state(Some(&options.chunk_name));
         let data = match options.data {
             Some(data) => deserialize_data_from_transit(&new_luau, data)?,
             None => LuaNil,
         };
 
-        globals::set_globals(&new_luau, options.chunk_name.clone())?;
-        // must use globals.set() due to safeenv
-        new_luau.globals().set("channel", TableBuilder::create(&new_luau)?
+        // must use globals.set() because sandbox is alr enabled and
+        // globals.set routes thru globals proxy correctly
+        let globals = new_luau.globals();
+
+        globals.set("channel", TableBuilder::create(&new_luau)?
             .with_function_and_signature("read", {
                 let receiver = channels.parent_to_child.receiver.clone();
                 move | luau: &Lua, _value: LuaValue | -> LuaValueResult {
