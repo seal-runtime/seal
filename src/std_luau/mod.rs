@@ -102,6 +102,7 @@ fn get_safe_globals(luau: &Lua) -> LuaResult<LuaTable> {
         "assert", "error", "getmetatable", "setmetatable", "next", "ipairs", "pairs", "rawequal", "rawget", "rawset", "setmetatable",
         "tonumber", "tostring", "type", "typeof", "pcall", "xpcall", "unpack", "print"
         // note that require is purposely not included
+        // neither is set/getfenv
     ];
     let t = luau.create_table()?;
     for glob in safe_globals {
@@ -110,7 +111,7 @@ fn get_safe_globals(luau: &Lua) -> LuaResult<LuaTable> {
     };
     t.raw_set("_VERSION", "Luau")?;
     let dummy_require_fn = luau.create_function(|_l: &Lua, _v: LuaValue| -> LuaValueResult {
-        wrap_err!("require is not allowed in \"Safe\" mode! use \"Seal\" stdlib to allow requires.")
+        wrap_err!("require is not allowed in \"Safe\" mode! use \"Seal\" stdlib to allow requires or inject a custom require function.")
     })?;
     t.raw_set("require", dummy_require_fn)?;
     Ok(t)
@@ -128,25 +129,35 @@ unsafe fn eval(luau: &Lua, src: Vec<u8>, eval_options: EvalOptions) -> LuaValueR
         }
     };
 
-    fn merge_globals(standard_globals: LuaTable, extra_globals: Option<LuaTable>) -> LuaResult<LuaTable> {
-        if let Some(globals) = extra_globals {
-            for pair in globals.pairs::<LuaValue, LuaValue>() {
-                let (key, value) = pair?;
-                standard_globals.set(key, value)?;
-            }
+    fn merge_globals(luau: &Lua, standard_globals: LuaTable, extra_globals: Option<LuaTable>) -> LuaResult<LuaTable> {
+        // make a new globals table for loaded state so we dont clobber/overwrite
+        // the actual globals all seal modules share for some reason
+        let t = luau.create_table()?;
+        for pair in standard_globals.pairs::<LuaValue, LuaValue>() {
+            let (key, value) = pair?;
+            t.raw_set(key, value)?;
         }
-        Ok(standard_globals)
+        // in Seal mode the actual globals are on .__index of luau.globals so we point t's __index to it
+        t.set_metatable(standard_globals.metatable())?;
+        let Some(extra_globals) = extra_globals else {
+            return Ok(t);
+        };
+        for pair in extra_globals.pairs::<LuaValue, LuaValue>() {
+            let (key, value) = pair?;
+            t.raw_set(key, value)?;
+        }
+        Ok(t)
     }
 
     let globals = match eval_options.stdlib {
         EvalStdlib::Safe => {
-            merge_globals(get_safe_globals(luau)?, eval_options.globals)?
+            merge_globals(luau, get_safe_globals(luau)?, eval_options.globals)?
         },
         EvalStdlib::None => {
-            merge_globals(luau.create_table()?, eval_options.globals)?
+            merge_globals(luau, luau.create_table()?, eval_options.globals)?
         },
         EvalStdlib::Seal => {
-            merge_globals(luau.globals(), eval_options.globals)?
+            merge_globals(luau, luau.globals(), eval_options.globals)?
         }
     };
 

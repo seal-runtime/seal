@@ -22,11 +22,51 @@ pub use crate::{
     put, puts, eput, eputs, signatures, std_err::WrappedError
 };
 
-pub trait LoadChunk {
+pub trait LuaStateExt {
+    /// Creates a new state with seal's globals and JIT set up and sandbox (safeenv) enabled.
+    /// Every Luau state seal creates should come from here.
+    fn new_state(entry_path: Option<&str>) -> Self;
     fn load_from_chunk<'a>(&self, chunk: impl mluau::AsChunk + 'a, chunk_name: impl AsRef<str>) -> mluau::Chunk<'a>;
 }
 
-impl LoadChunk for Lua {
+#[cfg_attr(target_os = "android", expect(unused_variables))]
+fn set_jit(luau: &Lua) -> bool {
+    let should_jit = match std::env::var("SEAL_NO_JIT") {
+        Ok(var) if var.eq_ignore_ascii_case("true") => false,
+        Ok(var) if var.eq_ignore_ascii_case("false") => true,
+        Ok(_) => true,
+        Err(_) => true,
+    };
+
+    #[cfg(not(target_os = "android"))]
+    {
+        luau.enable_jit(should_jit);
+    }
+
+    should_jit
+}
+
+impl LuaStateExt for Lua {
+    fn new_state(entry_path: Option<&str>) -> Self {
+        let luau = Lua::default();
+        set_jit(&luau);
+        // SAFETY: globals are only set here directly after new state is created so user code cannot
+        // touch new state yet
+        if let Err(err) = unsafe { crate::globals::set_globals(&luau, entry_path) } {
+            panic!("Unable to set up globals for Luwu state due to err: {}", err);
+        }
+        if let Err(err) = luau.sandbox(true) {
+            panic!("Unable to enable sandbox on Luwu state due to err: {}", err);
+        }
+        // sandboxing froze all global tables but _G needs to be mutable.
+        // _REQUIRE_CACHE also does but only by rust so we can just enable/disable it in rust when we need to in require
+        let globals = luau.globals();
+        #[allow(non_snake_case, reason = "that's what it's called")]
+        let _G = globals.get::<LuaTable>("_G").expect("globals::set_globals has added _G");
+        _G.set_readonly(false);
+        luau
+    }
+
     fn load_from_chunk<'a>(&self, chunk: impl mluau::AsChunk + 'a, chunk_name: impl AsRef<str>) -> mluau::Chunk<'a> {
         let chunk_name = chunk_name.as_ref();
         let lang = mluau::Language::from_chunk_name(chunk_name).unwrap_or(mluau::Language::Luwu);

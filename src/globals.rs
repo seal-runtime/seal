@@ -4,7 +4,6 @@ use mluau::prelude::*;
 use crate::prelude::*;
 use crate::std_err::ecall;
 use crate::{require, std_io};
-use crate::prelude::LoadChunk;
 
 /// pre 0.9.x seal always returns an "error" userdata but because Luwu's added support for structured
 /// errors, we want to raise them instead of our custom userdata while still retaining as much compat
@@ -62,12 +61,17 @@ pub fn display_version() -> String {
     }
 }
 
-pub fn set_globals<S: AsRef<str>>(luau: &Lua, entry_path: S) -> LuaValueResult {
+/// SAFETY: this function must be called *before* sandbox is enabled and only directly from Lua::new_state.
+/// Calling this function after sandbox is enabled may result in allowing user tampers to global env
+/// to break seal's invariants and cause UB.
+///
+/// TODO: isolate each module from other modules so user code can't clobber seal's globals and thereby break seal internals
+/// written in luau/luwu like formatter
+pub(crate) unsafe fn set_globals<S: AsRef<str>>(luau: &Lua, entry_path: Option<S>) -> LuaValueResult {
     // everything loaded into this state is Luwu unless its chunk says otherwise (`seal eval`, `luau.eval`, ...)
     luau.set_compiler(mluau::Compiler::luwu());
 
     let globals: LuaTable = luau.globals();
-    // must use globals().get instead of globals().raw_get due to safeenv/sandbox (which requires newindex); raw_get incorrectly returns nil when safeenv enabled
     let luau_version: LuaString = globals.get("_VERSION")?;
     globals.raw_set("require", luau.create_wrapped_function(require::require)?)?;
     globals.raw_set("error", luau.create_function(error)?)?;
@@ -80,9 +84,13 @@ pub fn set_globals<S: AsRef<str>>(luau: &Lua, entry_path: S) -> LuaValueResult {
     globals.raw_set("_SEAL_VERSION", SEAL_VERSION)?;
     globals.raw_set("_VERSION", format!("seal {} (Luwu {})", display_version(), mluau::LUWU_COMMIT))?;
     globals.raw_set("_G", TableBuilder::create(luau)?.build()?)?;
+    // TODO: move this to registry
     globals.raw_set("_REQUIRE_CACHE", TableBuilder::create(luau)?.build()?)?;
     globals.raw_set("script", TableBuilder::create(luau)?
-        .with_value("entry_path", entry_path.as_ref())?
+        .with_value("entry_path", match entry_path {
+            Some(ref entry_path) => entry_path.as_ref(),
+            None => "not specified",
+        })?
         .with_function_and_signature("path", get_script_path, c"script:path() -> string")?
         .with_function_and_signature("parent", get_script_parent, c"script:parent() -> string")?
         .with_function_and_signature("project", get_script_project, c"script:project(n: number?) -> string")?
@@ -91,6 +99,10 @@ pub fn set_globals<S: AsRef<str>>(luau: &Lua, entry_path: S) -> LuaValueResult {
 
     globals.raw_set("_RUNTIME", create_runtime_global(luau)?)?;
     globals.raw_set("_LUAU", create_luau_global(luau, &luau_version.to_string_lossy())?)?;
+
+    // this is correct and ensures seal's own globals are locked down.
+    // enabling sandbox mode sets up user writeable globals proxy table
+    globals.set_readonly(true);
 
     Ok(LuaNil)
 }
@@ -170,7 +182,7 @@ fn create_luau_global(luau: &Lua, raw_luau_version: &str) -> LuaResult<LuaTable>
 }
 
 const SCRIPT_PATH_SRC: &str = r#"
-    requiring_file = ""
+    local requiring_file = ""
     local debug_name: string = (debug :: any).info(3, "s") --[[ this should give us the
         debug name (set by luau.load().set_name) for the chunk that called require(),
         in the format `[string "./src/somewhere.luau"]`

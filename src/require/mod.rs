@@ -51,7 +51,11 @@ pub fn require(luau: &Lua, path: LuaValue) -> LuaValueResult {
             luau.load_from_chunk(chunk, &resolved_path).eval_wrapped()?
         };
         
+        // as of seal 0.8.4+ _REQUIRE_CACHE is frozen for sanity reasons. we will eventually put it in registry instead
+        // but yeah unfreeze, set, freeze
+        require_cache.set_readonly(false);
         require_cache.raw_set(resolved_path.clone(), &value)?;
+        require_cache.set_readonly(true);
 
         Ok(value)
     }

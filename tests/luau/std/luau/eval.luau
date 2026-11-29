@@ -1,3 +1,6 @@
+--!nocheck
+--!nolint UnknownGlobal
+-- needs nocheck just because we use a global that should be nil and can't parse declare syntax in Luau
 local luau = require("@std/luau")
 
 local function returnstable()
@@ -119,3 +122,12 @@ local function cant_pass_wacky_globals()
 end
 
 cant_pass_wacky_globals()
+local function passed_globals_arent_visible_outside_call()
+    luau.eval([[return nil]], {
+        globals = {
+            cats = 4
+        }
+    })
+    assert(cats == nil, "global variable cats should still be nil")
+end
+passed_globals_arent_visible_outside_call()

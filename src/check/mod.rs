@@ -97,8 +97,7 @@ pub fn run(args: Args) -> LuauLoadResult {
     // too, which is how the `luwu` CLI runs.
     unsafe { ffi::luwu_analysis_enabledefaultflags() };
 
-    let luau = Lua::default();
-    globals::set_globals(&luau, function_name)?;
+    let luau = Lua::new_state(Some(function_name));
 
     let outcome = if options.definitions.is_empty() {
         let typedefs = seal_typedefs(&options.paths[0], function_name)?;

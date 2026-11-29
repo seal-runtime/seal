@@ -262,23 +262,6 @@ fn main() -> LuaResult<()> {
     }
 }
 
-#[cfg_attr(target_os = "android", expect(unused_variables))]
-fn set_jit(luau: &Lua) -> bool {
-    let should_jit = match std::env::var("SEAL_NO_JIT") {
-        Ok(var) if var.eq_ignore_ascii_case("true") => false,
-        Ok(var) if var.eq_ignore_ascii_case("false") => true,
-        Ok(_) => true,
-        Err(_) => true,
-    };
-
-    #[cfg(not(target_os = "android"))]
-    {
-        luau.enable_jit(should_jit);
-    }
-
-    should_jit
-}
-
 fn resolve_file(requested_path: String, function_name: &'static str) -> LuauLoadResult {
     if requested_path.ends_with(".lua") {
         return wrap_err!("{}: wrong language! seal only runs .luau and .luwu files", function_name);
@@ -287,14 +270,7 @@ fn resolve_file(requested_path: String, function_name: &'static str) -> LuauLoad
         return wrap_err!("'{}' not found; does it exist and is it either a .luau/.luwu file or directory with an init.luau/init.luwu?", requested_path);
     };
 
-    let luau = Lua::default();
-    if let Err(err) = luau.sandbox(true) {
-        return wrap_err!("{}: unable to enable Luau safeenv (sandbox mode) on chunk '{}' due to err: {}", function_name, chunk_name, err);
-    };
-
-    set_jit(&luau);
-
-    globals::set_globals(&luau, chunk_name.clone())?;
+    let luau = Lua::new_state(Some(&chunk_name));
 
     let mut src = match fs::read_to_string(&chunk_name) {
         Ok(src) => src,
@@ -335,8 +311,6 @@ fn seal_eval(mut args: Args) -> LuauLoadResult {
         src
     };
 
-    let luau = Lua::default();
-    let globals = luau.globals();
     // try to give chunk a debug name so cwd relative requires work
     let cwd = match std::env::current_dir() {
         Ok(mut cwd) => {
@@ -348,15 +322,17 @@ fn seal_eval(mut args: Args) -> LuauLoadResult {
         }
     };
 
-    globals::set_globals(&luau, cwd.to_str().unwrap_or("eval!.luwu"))?;
+    let luau = Lua::new_state(Some(cwd.to_str().unwrap_or("eval!.luwu")));
+    let globals = luau.globals();
 
     // eval comes with a few libs builtin
-    globals.raw_set("fs", ok_table(std_fs::create(&luau))?)?;
-    globals.raw_set("process", ok_table(std_process::create(&luau))?)?;
-    globals.raw_set("http", ok_table(std_net::http::create(&luau))?)?;
-    globals.raw_set("tar", ok_table(std_archive::libraries::Tar::create(&luau))?)?;
-    globals.raw_set("zip", ok_table(std_archive::libraries::Zip::create(&luau))?)?;
-    globals.raw_set("json", ok_table(std_json::create(&luau))?)?;
+    // must use .set not .raw_set here to go through safeenv globals proxy correctly
+    globals.set("fs", ok_table(std_fs::create(&luau))?)?;
+    globals.set("process", ok_table(std_process::create(&luau))?)?;
+    globals.set("http", ok_table(std_net::http::create(&luau))?)?;
+    globals.set("tar", ok_table(std_archive::libraries::Tar::create(&luau))?)?;
+    globals.set("zip", ok_table(std_archive::libraries::Zip::create(&luau))?)?;
+    globals.set("json", ok_table(std_json::create(&luau))?)?;
 
     Ok(Some(LuauLoadInfo {
         luau,
@@ -369,10 +345,10 @@ fn seal_eval(mut args: Args) -> LuauLoadResult {
 }
 
 /// seal run basically just tries to run the entrypoint of the codebase if present
-/// defaulting to ./src/main.luau and optionally specified/overriden in a .seal/config.luau
+/// defaulting to ./src/main.luau and optionally specified/overridden in a .seal/config.luau
 fn seal_run() -> LuauLoadResult {
     let function_name = "seal run";
-    let luau = Lua::default();
+    let luau = Lua::new_state(None);
     let entry_path = match SealConfig::read(&luau, None, function_name)? {
         Some(config) => config.entry_path,
         None => {
@@ -380,13 +356,12 @@ fn seal_run() -> LuauLoadResult {
             use seal ./filename.luau to run a specific file", function_name);
         },
     };
-    globals::set_globals(&luau, entry_path.clone())?;
     resolve_file(entry_path, function_name)
 }
 
 fn seal_test() -> LuauLoadResult {
     let function_name = "seal test";
-    let luau = Lua::default();
+    let luau = Lua::new_state(None);
     let test_path = match SealConfig::read(&luau, None, function_name)? {
         Some(config) => config.test_path,
         None => {
@@ -395,7 +370,6 @@ fn seal_test() -> LuauLoadResult {
         },
     };
     if let Some(test_path) = test_path {
-        globals::set_globals(&luau, test_path.clone())?;
         resolve_file(test_path, function_name)
     } else {
         wrap_err!("{}: attempt to test a project without a 'test_path' field set in .seal/config.luau", function_name)
@@ -413,13 +387,10 @@ fn seal_regen() -> LuauLoadResult {
 }
 
 fn seal_standalone(bytecode: Vec<u8>) -> LuauLoadResult {
-    let luau = Lua::new();
     let entry_path = std::env::current_exe().unwrap_or_default();
     let entry_path = entry_path.to_string_lossy().into_owned();
 
-    set_jit(&luau);
-
-    globals::set_globals(&luau, &entry_path)?;
+    let luau = Lua::new_state(Some(&entry_path));
 
     // SAFETY: standalone bytecode should be valid bytecode for this version of Luau
     // unless a user has mutated the bytecode in place in the standaone executable file,
@@ -472,9 +443,8 @@ impl SealCommand {
         matches!(self, Self::Default { .. }) || matches!(self, Self::Run)
     }
     fn help(&self) -> LuauLoadResult {
-        let luau_to_run_help = Lua::default();
         let name = "seal/scripts/seal_help.luau";
-        globals::set_globals(&luau_to_run_help, name)?;
+        let luau_to_run_help = Lua::new_state(Some(name));
         let help_table = match luau_to_run_help.load_from_chunk(HELP_SRC, name).eval() {
             Ok(LuaValue::Table(t)) => t,
             Ok(other) => {
