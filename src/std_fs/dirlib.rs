@@ -227,8 +227,8 @@ fn fs_dir_project(luau: &Lua, mut multivalue: LuaMultiValue) -> LuaValueResult {
             return wrap_err!("{} expected n, the number of projects up (default 1) to be a number or nil/unspecified, got: {:?}", function_name, other);
         }
     };
-    let script_path = globals::get_debug_name(luau)?;
-    match globals::find_project(&script_path, projects_up) {
+    let script_path = globals::script::get_debug_name(luau)?;
+    match globals::script::find_project(&script_path, projects_up) {
         Some(project) => ok_table(directory_entry::create(luau, project.to_string_lossy().as_ref())),
         None => {
             wrap_err!("{}: project directory not found! consider using fs.path.project (which doesn't error)")

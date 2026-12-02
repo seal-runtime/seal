@@ -50,6 +50,7 @@ pub mod table_helpers;
 #[macro_use]
 mod err;
 mod globals;
+mod state;
 mod interop;
 mod require;
 mod std_crypt;
@@ -72,7 +73,7 @@ mod userdata;
 
 use err::display_error_and_exit;
 use sealconfig::SealConfig;
-use globals::display_version;
+use globals::version::display_version;
 
 type LuauLoadResult = LuaResult<Option<LuauLoadInfo>>;
 struct LuauLoadInfo {
@@ -205,13 +206,17 @@ fn main() -> LuaResult<()> {
         "DebugLuwuBufferComparison",
         "LuwuExternTypeGenericMethods",
         "LuwuStringExtensions",
+        "DebugLuwuUnicodeText",
+        "DebugLuwuUnicodeIdentifiers",
+        "LuwuFastStringHash",
         "LuwuStringFormatFastcall",
         "DebugLuwuEncourageInline",
         "DebugLuwuBuiltinClasses",
         "DebugLuwuTryExpressions",
         "DebugLuwuOkOperators",
         "DebugLuwuIntegers",
-        "DebugLuwuBundles"
+        "DebugLuwuBundles",
+        "DebugLuwuSerialization"
     ])?;
 
     let command = match SealCommand::parse(args) {

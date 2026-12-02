@@ -349,12 +349,12 @@ fn fs_path_project(luau: &Lua, mut multivalue: LuaMultiValue) -> LuaValueResult 
     };
     let script_path = match multivalue.pop_front() {
         Some(LuaValue::String(entry)) => entry.to_string_lossy(),
-        Some(LuaNil) | None => globals::get_debug_name(luau)?,
+        Some(LuaNil) | None => globals::script::get_debug_name(luau)?,
         Some(other) => {
             return wrap_err!("{} expected script_path to be a string or nil, got: {:?}", function_name, other);
         }
     };
-    match globals::find_project(&script_path, projects_up) {
+    match globals::script::find_project(&script_path, projects_up) {
         Some(project) => ok_string(project.to_string_lossy().to_string(), luau),
         None => Ok(LuaNil)
     }

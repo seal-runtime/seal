@@ -1,7 +1,7 @@
 use mluau::prelude::*;
 use crate::prelude::*;
 
-use crate::globals::warn;
+use crate::std_io::output::warn;
 use crate::std_terminal::events::Interrupt;
 use rustyline::error::ReadlineError;
 

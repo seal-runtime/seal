@@ -20,6 +20,8 @@ pub fn create(luau: &Lua) -> LuaResult<LuaTable> {
         .with_value("gzip", gzip::create(luau)?)?
         .with_value("json", crate::std_json::create(luau)?)?
         .with_value("hex", hex::create(luau)?)?
+        .with_value("toml", toml::create(luau)?)?
+        .with_value("yaml", yaml::create(luau)?)?
         .with_value("lz4", lz4::create(luau)?)?
         .with_value("zstd", zstd::create(luau)?)?
         .with_value("zlib", zlib::create(luau)?)?

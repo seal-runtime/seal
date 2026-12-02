@@ -66,7 +66,7 @@ fn in_seal_project() -> bool {
     let Ok(cwd) = std::env::current_dir() else {
         return false;
     };
-    let Some(project) = globals::find_project(&path_string(&cwd), 1) else {
+    let Some(project) = globals::script::find_project(&path_string(&cwd), 1) else {
         return false;
     };
     std::env::home_dir().is_none_or(|home| project != home)
@@ -166,14 +166,14 @@ fn is_source_file(name: &str) -> bool {
 /// The typedefs of the seal project `path` is in, or else this seal's own, unpacked into the temp directory
 fn seal_typedefs(path: &str, function_name: &str) -> LuaResult<PathBuf> {
     let absolute = std::path::absolute(path).unwrap_or_else(|_| PathBuf::from(path));
-    if let Some(project) = globals::find_project(&path_string(&absolute), 1) {
+    if let Some(project) = globals::script::find_project(&path_string(&absolute), 1) {
         let typedefs = typedefs_entry(&typedefs_entry(&project, ".seal"), "typedefs");
         if typedefs_entry(&typedefs, "globals.d.luau").is_file() {
             return Ok(typedefs);
         }
     }
 
-    let typedefs = typedefs_entry(&std::env::temp_dir(), &format!("seal-typedefs-{}", globals::display_version()));
+    let typedefs = typedefs_entry(&std::env::temp_dir(), &format!("seal-typedefs-{}", globals::version::display_version()));
     if !typedefs_entry(&typedefs, "globals.d.luau").is_file() && let Err(err) = setup::extract_typedefs_into(&typedefs) {
         return wrap_err!("{}: can't unpack seal's typedefs into '{}': {}", function_name, typedefs.display(), err);
     }

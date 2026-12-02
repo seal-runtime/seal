@@ -335,3 +335,36 @@ pub fn create(luau: &Lua) -> LuaResult<LuaTable> {
         .with_function_and_signature("extract", err_extract, signatures::STD_ERR_EXTRACT)?
         .build_readonly()
 }
+
+/// pre 0.9.x seal always returns an "error" userdata but because Luwu's added support for structured
+/// errors, we want to raise them instead of our custom userdata while still retaining as much compat
+/// for the highly common seal `if typeof(res) == "error"` idiom, at least for now.
+pub fn error(luau: &Lua, mut multivalue: LuaMultiValue) -> LuaEither<WrappedError, LuaCustomError<LuaValue>> {
+    let message = match multivalue.pop_front() {
+        Some(LuaValue::String(s)) => s.to_string_lossy(),
+        Some(LuaNil) | None => String::default(),
+        // user called with a non-string value so likely smth along the lines of `error(FileNotFound(path))`
+        Some(value) => return LuaEither::Right(LuaCustomError(value)),
+    };
+    let Err(raised) = error_with_message(luau, message, multivalue);
+    LuaEither::Left(WrappedError::from_message(raised.to_string()))
+}
+
+fn error_with_message(luau: &Lua, message: String, mut multivalue: LuaMultiValue) -> LuaResult<std::convert::Infallible> {
+    let function_name = "error(message: string | unknown, level: number?)";
+    let level = match multivalue.pop_front() {
+        Some(LuaValue::Number(f)) => float_to_usize(f, function_name, "level")?,
+        Some(LuaValue::Integer(i)) => int_to_usize(i, function_name, "level")?,
+        Some(LuaNil) | None => 1,
+        Some(other) => {
+            return wrap_err!("{}: level expected to be number or nil/unspecified, got: {:?}", function_name, other);
+        }
+    };
+
+    if level > 0 {
+        let traceback = luau.traceback(Some(&message), level)?.to_string_lossy();
+        Err(LuaError::runtime(traceback))
+    } else {
+        wrap_err!("{}", message)
+    }
+}

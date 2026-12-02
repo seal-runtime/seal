@@ -20,7 +20,10 @@
             "DebugLuwuOkOperators": "true",
             "DebugLuwuIntegers": "true",
             "DebugLuwuBufferComparison": "true",
-            "DebugLuwuBufferBatched": "true"
+            "DebugLuwuBufferBatched": "true",
+            "DebugLuwuSerialization": "true",
+            "DebugLuwuUnicodeText": "true",
+            "DebugLuwuUnicodeIdentifiers": "true"
           }
         },
         "luau-lsp": {

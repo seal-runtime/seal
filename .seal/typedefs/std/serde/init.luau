@@ -17,4 +17,14 @@ serde.zstd = require("@std/serde/zstd")
 
 serde.url = require("@std/serde/url")
 
+serde.hex = require("@std/serde/hex")
+
+serde.gzip = require("@std/serde/gzip")
+
+serde.zlib = require("@std/serde/zlib")
+
+serde.bz2 = require("@std/serde/bz2")
+
+serde.xz = require("@std/serde/xz")
+
 return serde

@@ -1,6 +1,6 @@
 use mluau::prelude::*;
 use crate::std_err::ecall;
-use crate::{globals::warn, prelude::*};
+use crate::{std_io::output::warn, prelude::*};
 use crate::std_io;
 
 use std::io::{self, Write};

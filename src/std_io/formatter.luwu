@@ -343,10 +343,10 @@ const NAMED_VARIANT_FIELDS: { [string]: { string } } = {
     ["Error.Unsupported"] = { "message" },
     ["Error.InvalidState"] = { "message" },
     ["Error.TimedOut"] = { "message" },
-    ["Error.NotFound"] = { "what", "message" },
-    ["Error.AlreadyExists"] = { "what", "message" },
-    ["Error.PermissionDenied"] = { "what", "message" },
-    ["Error.CannotBeParsed"] = { "text", "message" },
+    ["Error.NotFound"] = { "context", "message" },
+    ["Error.AlreadyExists"] = { "context", "message" },
+    ["Error.PermissionDenied"] = { "context", "message" },
+    ["Error.CannotBeParsed"] = { "context", "message" },
 }
 
 --- Formats an `Error` variant as `Error.NotFound("a.txt")`. Printing only its message would look like a plain string.
@@ -364,7 +364,12 @@ const function show_variant(value: unknown, show_payload: (unknown) -> string): 
         -- NAMED_VARIANT_FIELDS names each variant's fields as strings
         const variant = value :: { [string]: unknown }
         for _, field in named_fields do
-            const field_value = variant[field]
+            -- an `Error.Context` shows the value the error is about
+            const field_value =
+                if typeof(variant[field]) == "Error.Context" then
+                    (variant[field] :: { value: unknown }).value
+                else
+                    variant[field]
             if field_value ~= nil then
                 table.insert(shown, show_payload(field_value))
             end

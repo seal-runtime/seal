@@ -59,7 +59,7 @@ impl ThreadSpawnOptions {
         let path = match t.raw_get::<LuaValue>("path")? {
             LuaValue::String(path) => {
                 // need to make sure path is relative to the calling script's path
-                let LuaValue::String(parent_path) = globals::get_script_parent(luau, LuaMultiValue::new())? else {
+                let LuaValue::String(parent_path) = globals::script::get_script_parent(luau, LuaMultiValue::new())? else {
                     return wrap_err!("{}: unable to get script's parent path", function_name);
                 };
                 let path = PathBuf::from(path.to_string_lossy());

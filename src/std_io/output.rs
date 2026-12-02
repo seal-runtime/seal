@@ -259,3 +259,8 @@ pub fn create(luau: &Lua) -> LuaResult<LuaTable> {
         .with_function("sprint", simple_print_and_return)?
         .build_readonly()
 }
+pub fn warn(luau: &Lua, warn_value: LuaValue) -> LuaValueResult {
+    let formatted_text = format::pretty(luau, warn_value.into_lua_multi(luau)?)?;
+    eputs!("{}[WARN]{} {}{}", colors::BOLD_YELLOW, colors::RESET, formatted_text, colors::RESET)?;
+    Ok(LuaNil)
+}

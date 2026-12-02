@@ -1,7 +1,7 @@
 --- `error(message)` raises an `error` userdata, and `error(value)` raises any other value as it is.
 
 const function raise_not_found()
-    error(Error.NotFound("./missing.txt"))
+    error(Error.NotFound(Error.Context { value = "./missing.txt" }))
     return nil
 end
 
